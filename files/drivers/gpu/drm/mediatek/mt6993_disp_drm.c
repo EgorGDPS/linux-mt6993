@@ -190,6 +190,7 @@ struct mt6993_disp {
 	u32 active_vrefresh;
 	u32 active_frame_us;
 	u32 cur_brightness;
+	u32 hw_brightness;
 	bool hbm_enabled;
 	struct drm_pending_vblank_event *pending_event;
 	bool flip_pending;
@@ -351,17 +352,17 @@ static int mt6993_dsi_send_bl_raw_locked(struct mt6993_disp *disp, u32 level)
 
 static int mt6993_dsi_set_backlight_locked(struct mt6993_disp *disp, u32 level)
 {
-	int ret;
+	u32 hw;
 
 	if (level > NT37708_MAX_BRIGHTNESS)
 		level = NT37708_MAX_BRIGHTNESS;
 
 	disp->cur_brightness = level;
-	if (disp->hbm_enabled)
-		return 0;
-
-	ret = mt6993_dsi_send_bl_raw_locked(disp, level);
-	return ret;
+	hw = disp->hbm_enabled ?
+		((level >= NT37708_MAX_BRIGHTNESS) ? NT37708_HBM_BRIGHTNESS : level * 2U) :
+		level;
+	disp->hw_brightness = hw;
+	return mt6993_dsi_send_bl_raw_locked(disp, hw);
 }
 
 static ssize_t hbm_show(struct device *dev, struct device_attribute *attr, char *buf)
@@ -375,22 +376,40 @@ static ssize_t hbm_store(struct device *dev, struct device_attribute *attr,
 			 const char *buf, size_t count)
 {
 	struct mt6993_disp *disp = dev_get_drvdata(dev);
-	bool enable;
-	int ret;
+	struct backlight_device *bd;
+	bool enable, prev;
+	int ret = 0;
 
 	ret = kstrtobool(buf, &enable);
 	if (ret)
 		return ret;
 
 	mutex_lock(&disp->hw_lock);
+	prev = disp->hbm_enabled;
 	disp->hbm_enabled = enable;
-	ret = mt6993_dsi_send_bl_raw_locked(disp, enable ? NT37708_HBM_BRIGHTNESS :
-							   disp->cur_brightness);
+	bd = disp->backlight;
+	if (!prev && enable) {
+		/* Keep panel brightness unchanged; halve slider so 50..100% covers 8191..16383 */
+		disp->cur_brightness = disp->hw_brightness / 2U;
+	} else if (prev && !enable) {
+		if (disp->hw_brightness > NT37708_MAX_BRIGHTNESS) {
+			disp->hw_brightness = NT37708_MAX_BRIGHTNESS;
+			ret = mt6993_dsi_send_bl_raw_locked(disp, disp->hw_brightness);
+		}
+		disp->cur_brightness = disp->hw_brightness;
+	}
+	if (bd)
+		bd->props.brightness = disp->cur_brightness;
 	mutex_unlock(&disp->hw_lock);
 
 	if (ret)
 		return ret;
-	dev_info(disp->dev, "Sun Mode (HBM) %s\n", enable ? "ON (16383)" : "OFF");
+	if (bd)
+		kobject_uevent(&bd->dev.kobj, KOBJ_CHANGE);
+	dev_info(disp->dev, "Sun Mode (HBM) %s (slider=%u/%u, hw=%u)\n",
+		 enable ? "unlocked" : "capped",
+		 disp->cur_brightness, NT37708_MAX_BRIGHTNESS,
+		 disp->hw_brightness);
 	return count;
 }
 static DEVICE_ATTR_RW(hbm);
@@ -957,9 +976,7 @@ static void mt6993_crtc_atomic_enable(struct drm_crtc *crtc,
 		mt6993_dsi_send_dcs_short(disp, MIPI_DCS_SET_DISPLAY_ON);
 		msleep(20);
 		disp->panel_sleeping = false;
-		mt6993_dsi_send_bl_raw_locked(disp,
-					      disp->hbm_enabled ? NT37708_HBM_BRIGHTNESS :
-								  disp->cur_brightness);
+		mt6993_dsi_send_bl_raw_locked(disp, disp->hw_brightness);
 	}
 	mutex_unlock(&disp->hw_lock);
 
@@ -1195,6 +1212,7 @@ static int mt6993_disp_probe(struct platform_device *pdev)
 	init_completion(&disp->frame_done);
 	INIT_WORK(&disp->flip_work, mt6993_disp_flip_work);
 	disp->cur_brightness = NT37708_DEFAULT_BRIGHTNESS;
+	disp->hw_brightness = NT37708_DEFAULT_BRIGHTNESS;
 	disp->active_vrefresh = 120;
 	disp->active_frame_us = min_frame_us;
 

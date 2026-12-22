@@ -144,6 +144,7 @@ struct mt6379_charger {
 	struct power_supply *bat_psy;
 	struct delayed_work poll_work;
 
+	bool configured;	/* Charger setup applied; charging may start. */
 	int boot_cv_mv;
 	int health;		/* First fault is latched for this driver lifetime. */
 	int smoothed_soc;	/* Filtered SOC (0..100), -1 if uninitialized */
@@ -725,22 +726,36 @@ static char *mt6379_usb_supplied_to[] = {
 	"mt6379-battery",
 };
 
-/* Leave the input power path alone when inhibiting battery charging. */
+/*
+ * Leave the input power path alone when inhibiting battery charging. Early in
+ * a boot without a charger the first change of CHG_EN can fail while the next
+ * one works, so retry before reporting an error.
+ */
 static int mt6379_charge_enable(struct mt6379_charger *chg, bool enable)
 {
-	unsigned int top1;
-	int ret;
+	unsigned int top1 = 0;
+	int tries, ret;
 
-	ret = regmap_update_bits(chg->regmap, MT6379_REG_CHG_TOP1,
-				 MT6379_F_CHG_EN_MASK, enable ? MT6379_F_CHG_EN_MASK : 0);
-	if (ret)
-		return ret;
+	for (tries = 0; tries < 5; tries++) {
+		if (tries)
+			msleep(50);
 
-	ret = regmap_read(chg->regmap, MT6379_REG_CHG_TOP1, &top1);
-	if (ret)
-		return ret;
+		ret = regmap_update_bits(chg->regmap, MT6379_REG_CHG_TOP1,
+					 MT6379_F_CHG_EN_MASK,
+					 enable ? MT6379_F_CHG_EN_MASK : 0);
+		if (!ret)
+			ret = regmap_read(chg->regmap, MT6379_REG_CHG_TOP1, &top1);
+		if (!ret && !!(top1 & MT6379_F_CHG_EN_MASK) != enable)
+			ret = -EIO;
+		if (!ret)
+			return 0;
 
-	return !!(top1 & MT6379_F_CHG_EN_MASK) == enable ? 0 : -EIO;
+		dev_warn_ratelimited(chg->dev,
+				     "CHG_EN=%d not applied (%d), TOP1=%#04x, try %d\n",
+				     enable, ret, top1, tries + 1);
+	}
+
+	return ret;
 }
 
 static int mt6379_check_limits(struct mt6379_charger *chg)
@@ -820,6 +835,60 @@ static int mt6379_guard_charge(struct mt6379_charger *chg, bool start)
 	return ret;
 }
 
+/* Charger setup. Keeps charging off while configuring; safe to repeat. */
+static int mt6379_configure(struct mt6379_charger *chg)
+{
+	u32 aicr_ua = 1500000, ichg_ua = 2000000;
+	const char *step;
+	int cv_uv = 0;
+	int ret;
+
+	step = "inhibit charging";
+	ret = mt6379_charge_enable(chg, false);
+	if (ret)
+		goto err;
+
+	step = "read CV";
+	ret = mt6379_get_cv_uv(chg, &cv_uv);
+	if (ret)
+		goto err;
+
+	chg->boot_cv_mv = min(cv_uv / 1000, MT6379_VBAT_LIMIT_MV);
+	if (cv_uv > chg->boot_cv_mv * 1000) {
+		step = "cap CV";
+		ret = mt6379_set_cv_uv(chg, chg->boot_cv_mv * 1000);
+		if (ret)
+			goto err;
+	}
+
+	of_property_read_u32(chg->dev->of_node, "input-current-limit-microamp",
+			     &aicr_ua);
+	of_property_read_u32(chg->dev->of_node,
+			     "constant-charge-current-max-microamp", &ichg_ua);
+
+	step = "configure input path";
+	ret = regmap_update_bits(chg->regmap, MT6379_REG_CHG_TOP1,
+				 MT6379_F_HZ_MASK | MT6379_F_BUCK_EN_MASK,
+				 MT6379_F_BUCK_EN_MASK);
+	if (ret)
+		goto err;
+
+	step = "set input current limit";
+	ret = mt6379_set_aicr_ua(chg, aicr_ua);
+	if (ret)
+		goto err;
+
+	step = "set charging current";
+	ret = mt6379_set_cc_ua(chg, ichg_ua);
+	if (ret)
+		goto err;
+
+	return 0;
+err:
+	dev_warn_ratelimited(chg->dev, "Cannot %s: %d\n", step, ret);
+	return ret;
+}
+
 static void mt6379_charger_poll_work(struct work_struct *work)
 {
 	struct mt6379_charger *chg = container_of(work, struct mt6379_charger,
@@ -828,8 +897,15 @@ static void mt6379_charger_poll_work(struct work_struct *work)
 	int status = chg->last_status;
 	int soc = chg->last_soc;
 	int health = chg->health;
+	bool start = false;
 
-	mt6379_guard_charge(chg, false);
+	if (!chg->configured && !mt6379_configure(chg)) {
+		chg->configured = true;
+		start = true;
+		dev_info(chg->dev, "Charger configured after retrying\n");
+	}
+
+	mt6379_guard_charge(chg, start);
 	mt6379_get_online(chg, &online);
 	mt6379_get_status(chg, &status);
 	mt6379_estimate_soc(chg, &soc);
@@ -854,10 +930,9 @@ static int mt6379_charger_probe(struct platform_device *pdev)
 	struct mt6379_charger *chg;
 	struct power_supply_config usb_cfg = {};
 	struct power_supply_config bat_cfg = {};
-	int cv_uv = 0, vbat = 0, ibat = 0, vbus = 0, ibus = 0, vsys = 0;
+	int vbat = 0, ibat = 0, vbus = 0, ibus = 0, vsys = 0;
 	int tempjc = 0, ts = 0, soc = 0;
-	u32 aicr_ua = 1500000, ichg_ua = 2000000;
-	int ret;
+	int tries, ret;
 
 	chg = devm_kzalloc(dev, sizeof(*chg), GFP_KERNEL);
 	if (!chg)
@@ -874,42 +949,12 @@ static int mt6379_charger_probe(struct platform_device *pdev)
 	chg->last_status = -1;
 	chg->last_soc = -1;
 
-	/* Keep charging off through configuration and sensor validation. */
-	ret = mt6379_charge_enable(chg, false);
-	if (ret)
-		return dev_err_probe(dev, ret, "Cannot inhibit charging during probe\n");
-
 	ret = mt6379_init_cell_therm(chg);
 	if (ret)
 		return dev_err_probe(dev, ret, "Cannot attach cell thermistor\n");
 
-	ret = mt6379_get_cv_uv(chg, &cv_uv);
-	if (ret)
-		return dev_err_probe(dev, ret, "Cannot read charger CV\n");
-
-	chg->boot_cv_mv = min(cv_uv / 1000, MT6379_VBAT_LIMIT_MV);
-	if (cv_uv > chg->boot_cv_mv * 1000) {
-		ret = mt6379_set_cv_uv(chg, chg->boot_cv_mv * 1000);
-		if (ret)
-			return dev_err_probe(dev, ret, "Cannot cap charger CV\n");
-	}
-
-	of_property_read_u32(dev->of_node, "input-current-limit-microamp", &aicr_ua);
-	of_property_read_u32(dev->of_node, "constant-charge-current-max-microamp", &ichg_ua);
-
-	ret = regmap_update_bits(chg->regmap, MT6379_REG_CHG_TOP1,
-				 MT6379_F_HZ_MASK | MT6379_F_BUCK_EN_MASK,
-				 MT6379_F_BUCK_EN_MASK);
-	if (ret)
-		return dev_err_probe(dev, ret, "Cannot configure input path\n");
-
-	ret = mt6379_set_aicr_ua(chg, aicr_ua);
-	if (ret)
-		return dev_err_probe(dev, ret, "Cannot set input current limit\n");
-
-	ret = mt6379_set_cc_ua(chg, ichg_ua);
-	if (ret)
-		return dev_err_probe(dev, ret, "Cannot set charging current\n");
+	/* Upper bound until mt6379_configure() reads the real value. */
+	chg->boot_cv_mv = MT6379_VBAT_LIMIT_MV;
 
 	usb_cfg.drv_data = chg;
 	usb_cfg.fwnode = dev_fwnode(dev);
@@ -927,8 +972,21 @@ static int mt6379_charger_probe(struct platform_device *pdev)
 		return dev_err_probe(dev, PTR_ERR(chg->bat_psy),
 				     "Failed to register battery power supply\n");
 
+	/*
+	 * A boot without a charger can fail the setup writes. That must not
+	 * fail the probe: it would hide the battery and leave charging with no
+	 * guard at all. Retry here, then from the poll work.
+	 */
+	for (tries = 0; tries < 5; tries++) {
+		ret = mt6379_configure(chg);
+		if (!ret)
+			break;
+		msleep(50);
+	}
+	chg->configured = !ret;
+
 	platform_set_drvdata(pdev, chg);
-	mt6379_guard_charge(chg, true);
+	mt6379_guard_charge(chg, chg->configured);
 
 	mt6379_adc_read(chg, MT6379_ADC_VBAT, &vbat);
 	mt6379_adc_read(chg, MT6379_ADC_IBAT, &ibat);
@@ -969,7 +1027,7 @@ static int mt6379_charger_resume(struct device *dev)
 {
 	struct mt6379_charger *chg = dev_get_drvdata(dev);
 
-	mt6379_guard_charge(chg, true);
+	mt6379_guard_charge(chg, chg->configured);
 	schedule_delayed_work(&chg->poll_work, 0);
 	power_supply_changed(chg->bat_psy);
 	return 0;

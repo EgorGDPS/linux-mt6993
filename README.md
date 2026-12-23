@@ -1,6 +1,11 @@
 # Mainline Linux for MediaTek MT6993 (Dimensity 9500)
 
-> **Retired.** This branch gets no more updates. Use `linux-7.4`.
+> ⚠️ **Retired and unmaintained.** This branch gets no more updates, fixes or support. Use
+> [`linux-7.4`](../../tree/linux-7.4).
+>
+> **Disclaimer:** This is an unofficial hobby port with no warranty. Flashing it, or changing the bootloader, can
+> lose data or leave the phone unable to start. You do it at your own risk. It is not affiliated with
+> or endorsed by vivo or MediaTek.
 
 > **Branch `linux-7.3`: for Linux `v7.3` only.** Each kernel version has its own branch.
 > `files/` holds only files that kernel does not have; every change to an existing file is in `patches/`.

@@ -72,8 +72,8 @@ Tested on the Vivo X300 Pro (PD2502), Linux 7.4-rc7:
 | Battery and charger | reported, charging | reported, charging |
 | Speakers | sound card appears, not listened to | sound card appears, not listened to |
 
-Not set up at either level: CPU frequency scaling and the hardware clock. SMS and
-calls are untested.
+Not set up at either level: CPU frequency scaling and the hardware clock. SMS works;
+calls work with sound on 2G and 3G only (no IMS/VoLTE).
 
 **Changing the bootloader can leave the phone unable to start.** Keep a copy of
 the current `lk` partition of the slot you change, and keep a working second slot.

@@ -4,8 +4,12 @@
 
 Feature status on the vivo X300 Pro: [STATUS.md](https://github.com/EgorGDPS/linux-mt6993-vivo-x300pro/blob/linux-7.4/STATUS.md)
 
+> ⚠️ **Disclaimer:** This is an unofficial hobby port with no warranty. Flashing it, or changing the bootloader, can
+> lose data or leave the phone unable to start. You do it at your own risk. It is not affiliated with
+> or endorsed by vivo or MediaTek.
+
 > **Branch `linux-7.4`: for Linux `v7.4-rc7` only.** Each kernel version has its own branch.
-> Linux 7.3 is retired (branch `linux-7.3-retired`).
+> Linux 7.3 is retired (branch `linux-7.3`, unmaintained).
 > `files/` holds only files that kernel does not have; every change to an existing file is in `patches/`.
 >
 > Ported from 7.3 and **boots on PD2502; GPU, Wi-Fi and 5G work. Still being tested.** The MediaTek vendor Wi-Fi driver used

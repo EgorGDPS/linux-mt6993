@@ -1,6 +1,11 @@
 # Mainline Linux for MediaTek MT6993 (Dimensity 9500)
 
+![MediaTek Dimensity 9500 (MT6993)](docs/mt6993-banner.svg)
+
+Feature status on the vivo X300 Pro: [STATUS.md](https://github.com/EgorGDPS/linux-mt6993-vivo-x300pro/blob/linux-7.4/STATUS.md)
+
 > **Branch `linux-7.4`: for Linux `v7.4-rc7` only.** Each kernel version has its own branch.
+> Linux 7.3 is retired (branch `linux-7.3-retired`).
 > `files/` holds only files that kernel does not have; every change to an existing file is in `patches/`.
 >
 > Ported from 7.3 and **boots on PD2502; GPU, Wi-Fi and 5G work. Still being tested.** The MediaTek vendor Wi-Fi driver used

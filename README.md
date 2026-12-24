@@ -28,6 +28,8 @@ Board-specific device trees, panel/touchscreen drivers, and boot-image packing l
 - **GPU & DVFS**:
   - `panthor` Mali-G1-Ultra (`0xe880`, Arch 14.8) with combined `IRQAW` (`GIC_SPI 731`) and CSF firmware (`arm/mali/arch14.8/mali_csffw.bin`)
   - `mtk-mfg-pmdomain` with MT6993 GPUEB/GHPM (`spm-mfg0` + `clk_cfg_6` mux/gate) and 57-step OPP table (`390..1716 MHz`)
+- **CPU power**: frequency scaling (`mediatek-cpufreq-hw`), idle states, temperature sensors (`mt6993_lvts`) with thermal limits. One core at full speed heats up faster than the limits can react, so cap the top speeds as well
+- **Clock and suspend**: MT6687 real-time clock (`rtc-mt6687`); suspend-to-idle with wake by alarm or power key
 - **Display bringup**: `mt6993_simplefb_flush` command-mode DSI bridge (including clearing LK's secondary `ovl_exdma4` overlay buffer)
 - **Cellular modem**: MD1 boot, CCIF and DPMAIF data path with a ModemManager plugin ([modem/](modem/README.md))
 - **Early boot & debug**: ARM64 EL2/GCS/TCR2/PIE guards and `mt6993_early_ramoops` earlycon
@@ -72,7 +74,7 @@ Tested on the Vivo X300 Pro (PD2502), Linux 7.4-rc7:
 | Battery and charger | reported, charging | reported, charging |
 | Speakers | sound card appears, not listened to | sound card appears, not listened to |
 
-Not set up at either level: CPU frequency scaling and the hardware clock. SMS works;
+CPU frequency scaling, thermal limits, the hardware clock and suspend were tested at EL2 only. SMS works;
 calls work with sound on 2G and 3G only (no IMS/VoLTE).
 
 **Changing the bootloader can leave the phone unable to start.** Keep a copy of

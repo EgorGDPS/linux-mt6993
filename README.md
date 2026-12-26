@@ -75,7 +75,7 @@ Tested on the Vivo X300 Pro (PD2502), Linux 7.4-rc7:
 | Speakers | sound card appears, not listened to | sound card appears, not listened to |
 
 CPU frequency scaling, thermal limits, the hardware clock and suspend were tested at EL2 only. SMS works;
-calls work with sound on 2G and 3G only (no IMS/VoLTE).
+calls work with sound on 4G (VoLTE), 3G and 2G.
 
 **Changing the bootloader can leave the phone unable to start.** Keep a copy of
 the current `lk` partition of the slot you change, and keep a working second slot.

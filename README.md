@@ -32,6 +32,7 @@ Board-specific device trees, panel/touchscreen drivers, and boot-image packing l
 - **Clock and suspend**: MT6687 real-time clock (`rtc-mt6687`); suspend-to-idle with wake by alarm or power key
 - **Display bringup**: `mt6993_simplefb_flush` command-mode DSI bridge (including clearing LK's secondary `ovl_exdma4` overlay buffer)
 - **Cellular modem**: MD1 boot, CCIF and DPMAIF data path with a ModemManager plugin ([modem/](modem/README.md))
+- **Hardware video and memory speed**: V4L2 decoder (H.264, HEVC, VP9, AV1) and encoder (H.264, HEVC) on the VCP helper processor, and DVFSRC for core voltage and memory speed, as modules outside the kernel tree ([video/](video/README.md))
 - **Early boot & debug**: ARM64 EL2/GCS/TCR2/PIE guards and `mt6993_early_ramoops` earlycon
 
 ## Device-Specific Reference Patches
